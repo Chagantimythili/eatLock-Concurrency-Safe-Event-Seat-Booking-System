@@ -57,18 +57,29 @@ app = FastAPI(
 
 
 # --------------------------------------------------
-# 3. CORS CONFIGURATION
+# 3. CORS CONFIGURATION - UPDATED
 # --------------------------------------------------
 
-frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+frontend_url = os.getenv(
+    "FRONTEND_URL", ""
+).strip().rstrip("/")
 
 allowed_origins = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+
+    # Vercel frontend deployment
+    "https://eat-lock-concurrency-safe-event-seat-booking-system-nt4zgbw3r.vercel.app",
+
+    # Vercel production project domain
+    "https://eat-lock-concurrency-safe-event-sea.vercel.app",
 ]
 
-if frontend_url:
+# Optional additional frontend URL from Render environment
+if frontend_url and frontend_url not in allowed_origins:
     allowed_origins.append(frontend_url)
+
+logger.info("Allowed CORS origins: %s", allowed_origins)
 
 app.add_middleware(
     CORSMiddleware,
@@ -87,9 +98,6 @@ password_hasher = PasswordHasher()
 # --------------------------------------------------
 
 def get_connection():
-    """
-    Connect to PostgreSQL using environment variables.
-    """
 
     required_variables = [
         "DB_HOST",
@@ -114,8 +122,6 @@ def get_connection():
     db_password = os.getenv("DB_PASSWORD")
     db_port = int(os.getenv("DB_PORT", "5432"))
 
-    # Render internal database connection.
-    # Change DB_SSLMODE to require if your connection requires SSL.
     ssl_mode = os.getenv("DB_SSLMODE", "disable").strip()
 
     try:
@@ -130,7 +136,9 @@ def get_connection():
             channel_binding="disable"
         )
 
-        logger.info("PostgreSQL connection established successfully")
+        logger.info(
+            "PostgreSQL connection established successfully"
+        )
 
         return connection
 
@@ -167,6 +175,7 @@ def hash_password(password: str):
 
 
 def verify_password(password: str, hashed_password: str):
+
     try:
         return password_hasher.verify(
             hashed_password,
@@ -223,6 +232,7 @@ def get_current_user(
         user_id = int(payload.get("sub"))
 
     except (JWTError, TypeError, ValueError):
+
         raise HTTPException(
             status_code=401,
             detail="Invalid or expired access token",
@@ -255,6 +265,7 @@ def get_current_user(
         raise
 
     except Exception:
+
         logger.exception("Authentication database error")
 
         raise HTTPException(
@@ -272,6 +283,7 @@ def admin_required(
 ):
 
     if current_user["role"] != "ADMIN":
+
         raise HTTPException(
             status_code=403,
             detail="Admin access required"
@@ -332,6 +344,7 @@ def db_test():
             }
 
     except Exception:
+
         logger.exception("DB-TEST FAILED")
 
         raise HTTPException(
@@ -351,6 +364,7 @@ def register(request: RegisterRequest):
     email = request.email.strip().lower()
 
     if not name or not email:
+
         raise HTTPException(
             status_code=400,
             detail="Name and email are required"
@@ -381,12 +395,14 @@ def register(request: RegisterRequest):
         }
 
     except errors.UniqueViolation:
+
         raise HTTPException(
             status_code=409,
             detail="Email already registered"
         )
 
     except Exception:
+
         logger.exception("REGISTRATION DATABASE ERROR")
 
         raise HTTPException(
@@ -414,12 +430,14 @@ def login(request: LoginRequest):
             """, (email,)).fetchone()
 
         if user is None or not user[3]:
+
             raise HTTPException(
                 status_code=401,
                 detail="Invalid email or password"
             )
 
         if not verify_password(request.password, user[3]):
+
             raise HTTPException(
                 status_code=401,
                 detail="Invalid email or password"
@@ -443,6 +461,7 @@ def login(request: LoginRequest):
         raise
 
     except Exception:
+
         logger.exception("LOGIN ERROR")
 
         raise HTTPException(
@@ -482,6 +501,7 @@ def get_seats():
             return [format_seat(s) for s in seats]
 
     except Exception:
+
         logger.exception("GET SEATS ERROR")
 
         raise HTTPException(
@@ -510,6 +530,7 @@ def get_available_seats():
             return [format_seat(s) for s in seats]
 
     except Exception:
+
         logger.exception("GET AVAILABLE SEATS ERROR")
 
         raise HTTPException(
@@ -543,12 +564,14 @@ def create_booking(
                 """, (request.seat_id,)).fetchone()
 
                 if seat is None:
+
                     raise HTTPException(
                         status_code=404,
                         detail="Seat not found"
                     )
 
                 if seat[1] != "AVAILABLE":
+
                     raise HTTPException(
                         status_code=409,
                         detail="Seat is already booked"
@@ -582,18 +605,21 @@ def create_booking(
         raise
 
     except errors.UniqueViolation:
+
         raise HTTPException(
             status_code=409,
             detail="Seat is already booked"
         )
 
     except errors.ForeignKeyViolation:
+
         raise HTTPException(
             status_code=404,
             detail="Invalid user or seat"
         )
 
     except Exception:
+
         logger.exception("BOOKING ERROR")
 
         raise HTTPException(
@@ -628,12 +654,14 @@ def cancel_booking(
                 """, (booking_id, user_id)).fetchone()
 
                 if booking is None:
+
                     raise HTTPException(
                         status_code=404,
                         detail="Booking not found"
                     )
 
                 if booking[2] != "CONFIRMED":
+
                     raise HTTPException(
                         status_code=409,
                         detail="Booking is already cancelled"
@@ -647,6 +675,7 @@ def cancel_booking(
                 """, (booking[1],)).fetchone()
 
                 if seat is None:
+
                     raise HTTPException(
                         status_code=404,
                         detail="Seat not found"
@@ -687,6 +716,7 @@ def cancel_booking(
         raise
 
     except Exception:
+
         logger.exception("CANCEL BOOKING ERROR")
 
         raise HTTPException(
@@ -729,6 +759,7 @@ def get_booking_history(
             ]
 
     except Exception:
+
         logger.exception("BOOKING HISTORY ERROR")
 
         raise HTTPException(
@@ -786,6 +817,7 @@ def get_events():
             ]
 
     except Exception:
+
         logger.exception("EVENTS RETRIEVAL ERROR")
 
         raise HTTPException(
@@ -811,6 +843,7 @@ def get_event_seats(event_id: int):
             """, (event_id,)).fetchone()
 
             if event is None:
+
                 raise HTTPException(
                     status_code=404,
                     detail="Event not found"
@@ -829,6 +862,7 @@ def get_event_seats(event_id: int):
         raise
 
     except Exception:
+
         logger.exception("EVENT SEATS ERROR")
 
         raise HTTPException(
@@ -875,6 +909,7 @@ def admin_dashboard_stats(
             }
 
     except Exception:
+
         logger.exception("ADMIN DASHBOARD ERROR")
 
         raise HTTPException(
@@ -918,6 +953,7 @@ def admin_get_users(
             ]
 
     except Exception:
+
         logger.exception("ADMIN USERS ERROR")
 
         raise HTTPException(
@@ -977,6 +1013,7 @@ def admin_get_bookings(
             ]
 
     except Exception:
+
         logger.exception("ADMIN BOOKINGS ERROR")
 
         raise HTTPException(
