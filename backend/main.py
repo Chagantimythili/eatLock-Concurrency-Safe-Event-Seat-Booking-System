@@ -67,19 +67,15 @@ frontend_url = os.getenv(
 allowed_origins = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
-
-    # Vercel frontend deployment
     "https://eat-lock-concurrency-safe-event-seat-booking-system-nt4zgbw3r.vercel.app",
-
-    # Vercel production project domain
     "https://eat-lock-concurrency-safe-event-sea.vercel.app",
+    "https://eat-lock-concurrency-safe-event-seat-booking-system-6xkz85inl.vercel.app",
 ]
 
-# Optional additional frontend URL from Render environment
+frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+
 if frontend_url and frontend_url not in allowed_origins:
     allowed_origins.append(frontend_url)
-
-logger.info("Allowed CORS origins: %s", allowed_origins)
 
 app.add_middleware(
     CORSMiddleware,
@@ -88,6 +84,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
 
 security = HTTPBearer()
 password_hasher = PasswordHasher()
