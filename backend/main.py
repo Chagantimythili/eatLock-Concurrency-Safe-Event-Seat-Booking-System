@@ -17,7 +17,9 @@ from psycopg import errors
 
 from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
+
 import os
+import logging
 
 
 # --------------------------------------------------
@@ -25,6 +27,10 @@ import os
 # --------------------------------------------------
 
 load_dotenv()
+
+logging.basicConfig(level=logging.INFO)
+
+logger = logging.getLogger("seatlock")
 
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
@@ -61,8 +67,6 @@ allowed_origins = [
     "http://127.0.0.1:5173",
 ]
 
-# Add the deployed Vercel frontend URL through the FRONTEND_URL
-# environment variable in Render. Do not use a wildcard with credentials.
 if frontend_url:
     allowed_origins.append(frontend_url)
 
@@ -83,15 +87,56 @@ password_hasher = PasswordHasher()
 # --------------------------------------------------
 
 def get_connection():
-    return psycopg.connect(
-        host=os.getenv("DB_HOST"),
-        dbname=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD"),
-        port=int(os.getenv("DB_PORT", "5432")),
-        sslmode="require",
-        channel_binding="disable"
-    )
+    """
+    Connect to PostgreSQL using environment variables.
+    """
+
+    required_variables = [
+        "DB_HOST",
+        "DB_NAME",
+        "DB_USER",
+        "DB_PASSWORD"
+    ]
+
+    missing = [
+        key for key in required_variables
+        if not os.getenv(key)
+    ]
+
+    if missing:
+        raise RuntimeError(
+            f"Missing database environment variables: {', '.join(missing)}"
+        )
+
+    db_host = os.getenv("DB_HOST").strip()
+    db_name = os.getenv("DB_NAME").strip()
+    db_user = os.getenv("DB_USER").strip()
+    db_password = os.getenv("DB_PASSWORD")
+    db_port = int(os.getenv("DB_PORT", "5432"))
+
+    # Render internal database connection.
+    # Change DB_SSLMODE to require if your connection requires SSL.
+    ssl_mode = os.getenv("DB_SSLMODE", "disable").strip()
+
+    try:
+        connection = psycopg.connect(
+            host=db_host,
+            dbname=db_name,
+            user=db_user,
+            password=db_password,
+            port=db_port,
+            sslmode=ssl_mode,
+            connect_timeout=10,
+            channel_binding="disable"
+        )
+
+        logger.info("PostgreSQL connection established successfully")
+
+        return connection
+
+    except psycopg.Error:
+        logger.exception("PostgreSQL connection error")
+        raise
 
 
 # --------------------------------------------------
@@ -127,7 +172,12 @@ def verify_password(password: str, hashed_password: str):
             hashed_password,
             password
         )
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
+
+    except (
+        VerifyMismatchError,
+        VerificationError,
+        InvalidHashError
+    ):
         return False
 
 
@@ -136,6 +186,7 @@ def verify_password(password: str, hashed_password: str):
 # --------------------------------------------------
 
 def create_access_token(user_id: int):
+
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=JWT_ACCESS_TOKEN_EXPIRE_MINUTES
     )
@@ -159,6 +210,7 @@ def create_access_token(user_id: int):
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ):
+
     token = credentials.credentials
 
     try:
@@ -179,6 +231,7 @@ def get_current_user(
 
     try:
         with get_connection() as conn:
+
             user = conn.execute("""
                 SELECT user_id, name, email, role
                 FROM users
@@ -202,6 +255,8 @@ def get_current_user(
         raise
 
     except Exception:
+        logger.exception("Authentication database error")
+
         raise HTTPException(
             status_code=500,
             detail="Authentication service unavailable"
@@ -215,6 +270,7 @@ def get_current_user(
 def admin_required(
     current_user: dict = Depends(get_current_user)
 ):
+
     if current_user["role"] != "ADMIN":
         raise HTTPException(
             status_code=403,
@@ -229,6 +285,7 @@ def admin_required(
 # --------------------------------------------------
 
 def format_seat(seat):
+
     return {
         "seat_id": seat[0],
         "event_id": seat[1],
@@ -243,6 +300,7 @@ def format_seat(seat):
 
 @app.get("/")
 def home():
+
     return {
         "message": "Welcome to SeatLock API",
         "status": "running"
@@ -255,21 +313,30 @@ def home():
 
 @app.get("/db-test")
 def db_test():
+
     try:
         with get_connection() as conn:
-            result = conn.execute(
-                "SELECT current_database()"
-            ).fetchone()
+
+            result = conn.execute("""
+                SELECT
+                    current_database(),
+                    current_user,
+                    version()
+            """).fetchone()
 
             return {
                 "message": "Database connected successfully",
-                "database": result[0]
+                "database": result[0],
+                "user": result[1],
+                "status": "connected"
             }
 
     except Exception:
+        logger.exception("DB-TEST FAILED")
+
         raise HTTPException(
             status_code=500,
-            detail="Database connection failed"
+            detail="Database connection failed. Check Render runtime logs."
         )
 
 
@@ -277,9 +344,9 @@ def db_test():
 # 13. USER REGISTRATION
 # --------------------------------------------------
 
-
 @app.post("/auth/register", status_code=201)
 def register(request: RegisterRequest):
+
     name = request.name.strip()
     email = request.email.strip().lower()
 
@@ -293,6 +360,7 @@ def register(request: RegisterRequest):
 
     try:
         with get_connection() as conn:
+
             user = conn.execute("""
                 INSERT INTO users
                 (name, email, password_hash)
@@ -318,13 +386,13 @@ def register(request: RegisterRequest):
             detail="Email already registered"
         )
 
-    except Exception as e:
-        print("REGISTRATION DATABASE ERROR:", repr(e))
+    except Exception:
+        logger.exception("REGISTRATION DATABASE ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Registration failed"
         )
-
 
 
 # --------------------------------------------------
@@ -338,6 +406,7 @@ def login(request: LoginRequest):
 
     try:
         with get_connection() as conn:
+
             user = conn.execute("""
                 SELECT user_id, name, email, password_hash, role
                 FROM users
@@ -374,6 +443,8 @@ def login(request: LoginRequest):
         raise
 
     except Exception:
+        logger.exception("LOGIN ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Login failed"
@@ -385,7 +456,10 @@ def login(request: LoginRequest):
 # --------------------------------------------------
 
 @app.get("/auth/me")
-def get_me(current_user: dict = Depends(get_current_user)):
+def get_me(
+    current_user: dict = Depends(get_current_user)
+):
+
     return current_user
 
 
@@ -395,8 +469,10 @@ def get_me(current_user: dict = Depends(get_current_user)):
 
 @app.get("/seats")
 def get_seats():
+
     try:
         with get_connection() as conn:
+
             seats = conn.execute("""
                 SELECT seat_id, event_id, seat_number, status
                 FROM seats
@@ -406,6 +482,8 @@ def get_seats():
             return [format_seat(s) for s in seats]
 
     except Exception:
+        logger.exception("GET SEATS ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve seats"
@@ -418,8 +496,10 @@ def get_seats():
 
 @app.get("/seats/available")
 def get_available_seats():
+
     try:
         with get_connection() as conn:
+
             seats = conn.execute("""
                 SELECT seat_id, event_id, seat_number, status
                 FROM seats
@@ -430,6 +510,8 @@ def get_available_seats():
             return [format_seat(s) for s in seats]
 
     except Exception:
+        logger.exception("GET AVAILABLE SEATS ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve available seats"
@@ -450,6 +532,7 @@ def create_booking(
 
     try:
         with get_connection() as conn:
+
             with conn.transaction():
 
                 seat = conn.execute("""
@@ -511,6 +594,8 @@ def create_booking(
         )
 
     except Exception:
+        logger.exception("BOOKING ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Booking failed due to a server error"
@@ -531,6 +616,7 @@ def cancel_booking(
 
     try:
         with get_connection() as conn:
+
             with conn.transaction():
 
                 booking = conn.execute("""
@@ -601,6 +687,8 @@ def cancel_booking(
         raise
 
     except Exception:
+        logger.exception("CANCEL BOOKING ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Booking cancellation failed"
@@ -641,6 +729,8 @@ def get_booking_history(
             ]
 
     except Exception:
+        logger.exception("BOOKING HISTORY ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve booking history"
@@ -653,8 +743,10 @@ def get_booking_history(
 
 @app.get("/events")
 def get_events():
+
     try:
         with get_connection() as conn:
+
             events = conn.execute("""
                 SELECT
                     e.event_id,
@@ -693,8 +785,9 @@ def get_events():
                 for event in events
             ]
 
-    except Exception as e:
-        print("Events retrieval error:", e)
+    except Exception:
+        logger.exception("EVENTS RETRIEVAL ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve events"
@@ -707,6 +800,7 @@ def get_events():
 
 @app.get("/events/{event_id}/seats")
 def get_event_seats(event_id: int):
+
     try:
         with get_connection() as conn:
 
@@ -735,6 +829,8 @@ def get_event_seats(event_id: int):
         raise
 
     except Exception:
+        logger.exception("EVENT SEATS ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve event seats"
@@ -749,6 +845,7 @@ def get_event_seats(event_id: int):
 def admin_dashboard_stats(
     admin: dict = Depends(admin_required)
 ):
+
     try:
         with get_connection() as conn:
 
@@ -778,6 +875,8 @@ def admin_dashboard_stats(
             }
 
     except Exception:
+        logger.exception("ADMIN DASHBOARD ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve admin dashboard statistics"
@@ -792,6 +891,7 @@ def admin_dashboard_stats(
 def admin_get_users(
     admin: dict = Depends(admin_required)
 ):
+
     try:
         with get_connection() as conn:
 
@@ -818,6 +918,8 @@ def admin_get_users(
             ]
 
     except Exception:
+        logger.exception("ADMIN USERS ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve users"
@@ -832,6 +934,7 @@ def admin_get_users(
 def admin_get_bookings(
     admin: dict = Depends(admin_required)
 ):
+
     try:
         with get_connection() as conn:
 
@@ -874,6 +977,8 @@ def admin_get_bookings(
             ]
 
     except Exception:
+        logger.exception("ADMIN BOOKINGS ERROR")
+
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve all bookings"
