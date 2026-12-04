@@ -54,12 +54,21 @@ app = FastAPI(
 # 3. CORS CONFIGURATION
 # --------------------------------------------------
 
+frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+
+allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+# Add the deployed Vercel frontend URL through the FRONTEND_URL
+# environment variable in Render. Do not use a wildcard with credentials.
+if frontend_url:
+    allowed_origins.append(frontend_url)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -79,7 +88,9 @@ def get_connection():
         dbname=os.getenv("DB_NAME"),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
-        port=int(os.getenv("DB_PORT", "5432"))
+        port=int(os.getenv("DB_PORT", "5432")),
+        sslmode="require",
+        channel_binding="disable"
     )
 
 
